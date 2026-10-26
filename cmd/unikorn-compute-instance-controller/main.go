@@ -18,12 +18,11 @@ limitations under the License.
 package main
 
 import (
+	"github.com/unikorn-cloud/compute/pkg/constants"
 	"github.com/unikorn-cloud/compute/pkg/managers/instance"
 	"github.com/unikorn-cloud/core/pkg/manager"
 )
 
 func main() {
-	// shortcut: core v1.22 deprecates Run for RunService, which scrapes metrics
-	// instead of pushing them; migrate with the reserved tag metrics follow-up.
-	manager.Run(&instance.Factory{}) //nolint:staticcheck
+	manager.RunService(constants.Service, &instance.Factory{})
 }
