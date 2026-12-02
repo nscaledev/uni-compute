@@ -111,7 +111,9 @@ func TestImagesKeepsCatalogFiltered(t *testing.T) {
 	assert.Equal(t, "general", catalog[0].Metadata.Id)
 }
 
-func TestAvailableImagesUsesV1AndFiltersNotReady(t *testing.T) {
+// Unready images are kept: an instance may reference an image that is still
+// uploading, and region waits for it.
+func TestAvailableImagesUsesV1AndKeepsUnreadyImages(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -148,9 +150,10 @@ func TestAvailableImagesUsesV1AndFiltersNotReady(t *testing.T) {
 
 	available, err := computeregion.New(client).AvailableImages(t.Context(), identityids.MustParseOrganizationID(organizationID), idstest.MustParseRegionID(regionID))
 	require.NoError(t, err)
-	require.Len(t, available, 2)
+	require.Len(t, available, 3)
 	assert.Equal(t, "general", available[0].Metadata.Id)
 	assert.Equal(t, "software-versioned", available[1].Metadata.Id)
+	assert.Equal(t, "not-ready", available[2].Metadata.Id)
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

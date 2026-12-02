@@ -571,7 +571,9 @@ func (c *Client) getVolumes(ctx context.Context, volumes computeapi.InstanceVolu
 	return resources, nil
 }
 
-func validateVolume(resource *regionapi.VolumeV2Response, id regionids.VolumeID, currentVolumes []computev1.ComputeInstanceVolumeSpec, organizationID identityids.OrganizationID, projectID identityids.ProjectID, regionID regionids.RegionID, networkID regionids.NetworkID) error {
+// validateVolume rejects a volume the instance can never use. A volume attached
+// to another instance is accepted: region holds the instance until it is free.
+func validateVolume(resource *regionapi.VolumeV2Response, organizationID identityids.OrganizationID, projectID identityids.ProjectID, regionID regionids.RegionID, networkID regionids.NetworkID) error {
 	if err := validateVolumeScope(resource, organizationID, projectID, regionID); err != nil {
 		return err
 	}
@@ -582,12 +584,6 @@ func validateVolume(resource *regionapi.VolumeV2Response, id regionids.VolumeID,
 
 	if resource.Metadata.ProvisioningStatus == coreapi.ResourceProvisioningStatusDeprovisioning {
 		return errors.HTTPUnprocessableContent("volume is being deleted")
-	}
-
-	if resource.Status.AttachedAt != nil && !slices.ContainsFunc(currentVolumes, func(current computev1.ComputeInstanceVolumeSpec) bool {
-		return current.ID == id.String()
-	}) {
-		return errors.HTTPUnprocessableContent("volumes must not reference attached volumes")
 	}
 
 	return nil
@@ -628,7 +624,7 @@ func validateVolumeClasses(resources []*regionapi.VolumeV2Response, classes regi
 	return nil
 }
 
-func (c *Client) validateVolumes(ctx context.Context, volumes *computeapi.InstanceVolumeList, currentVolumes []computev1.ComputeInstanceVolumeSpec, organizationID identityids.OrganizationID, projectID identityids.ProjectID, regionID regionids.RegionID, networkID regionids.NetworkID, flavorID regionids.FlavorID) error {
+func (c *Client) validateVolumes(ctx context.Context, volumes *computeapi.InstanceVolumeList, organizationID identityids.OrganizationID, projectID identityids.ProjectID, regionID regionids.RegionID, networkID regionids.NetworkID, flavorID regionids.FlavorID) error {
 	if volumes == nil || len(*volumes) == 0 {
 		return nil
 	}
@@ -642,9 +638,8 @@ func (c *Client) validateVolumes(ctx context.Context, volumes *computeapi.Instan
 		return err
 	}
 
-	for i, resource := range resources {
-		id := (*volumes)[i]
-		if err := validateVolume(resource, id, currentVolumes, organizationID, projectID, regionID, networkID); err != nil {
+	for _, resource := range resources {
+		if err := validateVolume(resource, organizationID, projectID, regionID, networkID); err != nil {
 			return err
 		}
 	}
@@ -659,7 +654,7 @@ func (c *Client) validateVolumes(ctx context.Context, volumes *computeapi.Instan
 
 func (c *Client) validateUpdateVolumes(ctx context.Context, volumes *computeapi.InstanceVolumeList, currentVolumes []computev1.ComputeInstanceVolumeSpec, currentFlavorID string, organizationID identityids.OrganizationID, projectID identityids.ProjectID, regionID regionids.RegionID, networkID regionids.NetworkID, flavorID regionids.FlavorID) error {
 	if volumes != nil {
-		return c.validateVolumes(ctx, volumes, currentVolumes, organizationID, projectID, regionID, networkID, flavorID)
+		return c.validateVolumes(ctx, volumes, organizationID, projectID, regionID, networkID, flavorID)
 	}
 
 	if currentFlavorID == flavorID.String() || len(currentVolumes) == 0 {
@@ -707,7 +702,7 @@ func (c *Client) validateCreateRequest(ctx context.Context, request *computeapi.
 		return nil, err
 	}
 
-	if err := c.validateVolumes(principal.NewImpersonateContext(ctx), request.Spec.Volumes, nil, organizationID, projectID, regionID, request.Spec.NetworkId, request.Spec.FlavorId); err != nil {
+	if err := c.validateVolumes(principal.NewImpersonateContext(ctx), request.Spec.Volumes, organizationID, projectID, regionID, request.Spec.NetworkId, request.Spec.FlavorId); err != nil {
 		return nil, err
 	}
 
@@ -968,8 +963,9 @@ func (c *Client) getAndValidateFlavorAndImage(ctx context.Context, organizationI
 }
 
 func validateFlavorAndImage(flavor *regionapi.Flavor, image *regionapi.Image) error {
-	if image.Status.State != regionapi.ImageStateReady {
-		return errors.OAuth2InvalidRequest("Image is not in a ready state")
+	// An image still uploading is accepted: region waits for it and checks the fit again once it is ready.
+	if image.Status.State == regionapi.ImageStateFailed {
+		return errors.OAuth2InvalidRequest("Image has failed; select a different image")
 	}
 
 	if flavor.Spec.Architecture != image.Spec.Architecture {
