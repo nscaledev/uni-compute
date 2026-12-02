@@ -19,9 +19,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"net/http"
-	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -32,9 +29,14 @@ import (
 	"github.com/unikorn-cloud/compute/pkg/constants"
 	"github.com/unikorn-cloud/compute/pkg/server"
 	"github.com/unikorn-cloud/core/pkg/client"
+	"github.com/unikorn-cloud/core/pkg/options"
 
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
+
+// shutdownTimeout bounds the drain of requests in flight. With core's 35s
+// final scrape after it, the chart's termination grace period must exceed 45s.
+const shutdownTimeout = 10 * time.Second
 
 // start is the entry point to server.
 func start() {
@@ -61,12 +63,6 @@ func start() {
 		return
 	}
 
-	go func() {
-		if err := s.ServeMetrics(ctx); err != nil {
-			logger.Error(err, "metrics server error")
-		}
-	}()
-
 	client, err := client.New(ctx, unikornv1.AddToScheme)
 	if err != nil {
 		logger.Error(err, "failed to create client")
@@ -81,34 +77,18 @@ func start() {
 		return
 	}
 
-	// Register a signal handler to trigger a graceful shutdown.
-	stop := make(chan os.Signal, 1)
+	// SIGTERM stops the server; background work on the root context, such as
+	// the client's informers, stops only once the drain and final metrics
+	// scrape are done.
+	stopCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM)
+	defer stop()
 
-	signal.Notify(stop, syscall.SIGTERM)
+	serve := func(ctx context.Context) error {
+		return options.ServeHTTP(ctx, server, server.ListenAndServe, shutdownTimeout)
+	}
 
-	go func() {
-		<-stop
-
-		// Cancel anything hanging off the root context.
-		cancel()
-
-		// Shutdown the server, Kubernetes gives us 30 seconds before a SIGKILL.
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		if err := server.Shutdown(ctx); err != nil {
-			logger.Error(err, "server shutdown error")
-		}
-	}()
-
-	if err := server.ListenAndServe(); err != nil {
-		if errors.Is(err, http.ErrServerClosed) {
-			return
-		}
-
+	if err := s.CoreOptions.RunWithMetrics(stopCtx, ":8080", serve); err != nil {
 		logger.Error(err, "unexpected server error")
-
-		return
 	}
 }
 
