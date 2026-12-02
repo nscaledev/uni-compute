@@ -58,3 +58,7 @@ func (p *Provisioner) UpdateInstanceStatus(server *regionapi.ServerV2Response) {
 func ActiveConditionReason(in *regionapi.InstanceLifecyclePhase) (regionv1.ActiveConditionReason, bool) {
 	return activeConditionReason(in)
 }
+
+func ServerProvisioningError(server *regionapi.ServerV2Response) error {
+	return serverProvisioningError(server)
+}

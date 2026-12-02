@@ -653,6 +653,7 @@ func TestUpdateInstanceStatusProjectsVolumes(t *testing.T) {
 
 	device := "/dev/vdb"
 	message := "attachment failed"
+	held := "volume " + testVolumeID + " is held by another server"
 	provisioner := newProvisionerForTest(nil)
 	instanceObject, ok := provisioner.Object().(*unikornv1.ComputeInstance)
 	require.True(t, ok)
@@ -661,7 +662,7 @@ func TestUpdateInstanceStatusProjectsVolumes(t *testing.T) {
 	server := &regionapi.ServerV2Response{
 		Status: regionapi.ServerV2Status{
 			Volumes: &regionapi.ServerV2VolumeStatusList{
-				{Id: idstest.MustParseVolumeID(testVolumeID), ProvisioningStatus: coreapi.ResourceProvisioningStatusProvisioning},
+				{Id: idstest.MustParseVolumeID(testVolumeID), ProvisioningStatus: coreapi.ResourceProvisioningStatusProvisioning, Message: &held},
 				{Id: idstest.MustParseVolumeID(testVolumeID2), ProvisioningStatus: coreapi.ResourceProvisioningStatusProvisioned, Device: &device},
 				{Id: idstest.MustParseVolumeID(testVolumeID3), ProvisioningStatus: coreapi.ResourceProvisioningStatusDeprovisioning},
 				{Id: idstest.MustParseVolumeID(testVolumeID4), ProvisioningStatus: coreapi.ResourceProvisioningStatusError, Message: &message},
@@ -672,12 +673,46 @@ func TestUpdateInstanceStatusProjectsVolumes(t *testing.T) {
 	provisioner.UpdateInstanceStatus(server)
 
 	assert.Equal(t, []unikornv1.ComputeInstanceVolumeStatus{
-		{ID: testVolumeID, ProvisioningStatus: coreapi.ResourceProvisioningStatusProvisioning},
+		{ID: testVolumeID, ProvisioningStatus: coreapi.ResourceProvisioningStatusProvisioning, Message: held},
 		{ID: testVolumeID2, ProvisioningStatus: coreapi.ResourceProvisioningStatusProvisioned, Device: &device},
 		{ID: testVolumeID3, ProvisioningStatus: coreapi.ResourceProvisioningStatusDeprovisioning},
 		{ID: testVolumeID4, ProvisioningStatus: coreapi.ResourceProvisioningStatusError, Message: message},
 		{ID: testVolumeID5, ProvisioningStatus: coreapi.ResourceProvisioningStatusPending},
 	}, instanceObject.Status.Volumes)
+}
+
+// TestServerProvisioningErrorPassesRegionWaitThrough verifies that when region
+// holds a server back (an image still uploading, a volume held elsewhere), the
+// controller yields with region's reason and message, and a server in error is
+// terminal.
+func TestServerProvisioningErrorPassesRegionWaitThrough(t *testing.T) {
+	t.Parallel()
+
+	const waiting = "waiting for image 3f9b6b6e-0d1c-4f9e-9a52-6a1d1d9f8c11 to be ready"
+
+	server := func(status coreapi.ResourceProvisioningStatus) *regionapi.ServerV2Response {
+		return &regionapi.ServerV2Response{
+			Metadata: coreapi.ProjectScopedResourceReadMetadata{
+				ProvisioningStatus: status,
+				ProvisioningStatusDetail: &coreapi.ProvisioningStatusDetail{
+					Reason:  coreapi.ProvisioningStatusReason(unikornv1core.ConditionReasonDependencyNotReady),
+					Message: waiting,
+				},
+			},
+		}
+	}
+
+	err := instance.ServerProvisioningError(server(coreapi.ResourceProvisioningStatusProvisioning))
+	require.ErrorIs(t, err, provisioners.ErrYield)
+	require.False(t, provisioners.IsTerminal(err))
+
+	var perr *provisioners.Error
+
+	require.ErrorAs(t, err, &perr)
+	assert.Equal(t, unikornv1core.ConditionReasonDependencyNotReady, perr.Reason())
+	assert.Equal(t, waiting, perr.Message())
+
+	require.True(t, provisioners.IsTerminal(instance.ServerProvisioningError(server(coreapi.ResourceProvisioningStatusError))))
 }
 
 // TestActiveConditionReason verifies every known backing-server power state maps

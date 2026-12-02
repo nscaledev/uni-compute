@@ -309,7 +309,7 @@ func (f regionRoundTripFunc) Do(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
-func TestValidateFlavorAndImageReadinessAndCompatibility(t *testing.T) {
+func TestValidateFlavorAndImageStateAndCompatibility(t *testing.T) {
 	t.Parallel()
 
 	softwareVersions := regionapi.SoftwareVersions{
@@ -342,9 +342,21 @@ func TestValidateFlavorAndImageReadinessAndCompatibility(t *testing.T) {
 			name: "compatible",
 		},
 		{
-			name: "not ready",
+			name: "pending",
+			mutate: func(_ *regionapi.Flavor, image *regionapi.Image) {
+				image.Status.State = regionapi.ImageStatePending
+			},
+		},
+		{
+			name: "creating",
 			mutate: func(_ *regionapi.Flavor, image *regionapi.Image) {
 				image.Status.State = regionapi.ImageStateCreating
+			},
+		},
+		{
+			name: "failed",
+			mutate: func(_ *regionapi.Flavor, image *regionapi.Image) {
+				image.Status.State = regionapi.ImageStateFailed
 			},
 			expectError: true,
 		},
@@ -800,7 +812,6 @@ func TestValidateVolumes(t *testing.T) {
 			err = instance.NewClient(nil, "", nil, regionClient, reservedtags.Options{}).ValidateVolumes(
 				t.Context(),
 				&volumes,
-				nil,
 				identityids.MustParseOrganizationID(organizationID),
 				identityids.MustParseProjectID(projectID),
 				idstest.MustParseRegionID(regionID),
@@ -822,7 +833,6 @@ func TestValidateVolumesRejectsDuplicates(t *testing.T) {
 	err := instance.NewClient(nil, "", nil, nil, reservedtags.Options{}).ValidateVolumes(
 		t.Context(),
 		&volumes,
-		nil,
 		identityids.MustParseOrganizationID(organizationID),
 		identityids.MustParseProjectID(projectID),
 		idstest.MustParseRegionID("a73e9c26-af56-4562-8352-9512e0586f3b"),
@@ -867,7 +877,6 @@ func TestValidateVolumesHidesForbiddenReferences(t *testing.T) {
 			err = instance.NewClient(nil, "", nil, regionClient, reservedtags.Options{}).ValidateVolumes(
 				t.Context(),
 				&volumes,
-				nil,
 				identityids.MustParseOrganizationID(organizationID),
 				identityids.MustParseProjectID(projectID),
 				idstest.MustParseRegionID(regionID),
@@ -881,7 +890,9 @@ func TestValidateVolumesHidesForbiddenReferences(t *testing.T) {
 	}
 }
 
-func TestValidateVolumesRejectsNewAttachedVolume(t *testing.T) {
+// A volume attached to another instance is accepted: region holds the new
+// instance until the volume is free and says so on its volume row.
+func TestValidateVolumesAcceptsAttachedVolume(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -907,60 +918,41 @@ func TestValidateVolumesRejectsNewAttachedVolume(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	for _, test := range []struct {
-		name           string
-		currentVolumes []computev1.ComputeInstanceVolumeSpec
-		wantError      bool
-	}{
-		{name: "new volume", wantError: true},
-		{name: "already desired", currentVolumes: []computev1.ComputeInstanceVolumeSpec{{ID: volumeID}}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
+	classesBody, err := json.Marshal(regionapi.VolumeClassListV2Response{{
+		Metadata: coreapi.StaticResourceMetadata{Id: volumeClassID},
+		Spec: regionapi.VolumeClassV2Spec{
+			SupportedFlavorIds: &[]regionapi.FlavorId{idstest.MustParseFlavorID(instanceFlavorID)},
+		},
+	}})
+	require.NoError(t, err)
 
-			classesBody, err := json.Marshal(regionapi.VolumeClassListV2Response{{
-				Metadata: coreapi.StaticResourceMetadata{Id: volumeClassID},
-				Spec: regionapi.VolumeClassV2Spec{
-					SupportedFlavorIds: &[]regionapi.FlavorId{idstest.MustParseFlavorID(instanceFlavorID)},
-				},
-			}})
-			require.NoError(t, err)
+	regionClient, err := regionapi.NewClientWithResponses("http://region.example", regionapi.WithHTTPClient(regionRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		responseBody := body
+		if r.URL.Path == "/api/v2/volumeclasses" {
+			responseBody = classesBody
+		}
 
-			regionClient, err := regionapi.NewClientWithResponses("http://region.example", regionapi.WithHTTPClient(regionRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-				responseBody := body
-				if r.URL.Path == "/api/v2/volumeclasses" {
-					responseBody = classesBody
-				}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(bytes.NewReader(responseBody)),
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Request:    r,
+		}, nil
+	})))
+	require.NoError(t, err)
 
-				return &http.Response{
-					StatusCode: http.StatusOK,
-					Body:       io.NopCloser(bytes.NewReader(responseBody)),
-					Header:     http.Header{"Content-Type": []string{"application/json"}},
-					Request:    r,
-				}, nil
-			})))
-			require.NoError(t, err)
+	volumes := computeapi.InstanceVolumeList{idstest.MustParseVolumeID(volumeID)}
+	err = instance.NewClient(nil, "", nil, regionClient, reservedtags.Options{}).ValidateVolumes(
+		t.Context(),
+		&volumes,
+		identityids.MustParseOrganizationID(organizationID),
+		identityids.MustParseProjectID(projectID),
+		idstest.MustParseRegionID(regionID),
+		idstest.MustParseNetworkID(networkID),
+		idstest.MustParseFlavorID(instanceFlavorID),
+	)
 
-			volumes := computeapi.InstanceVolumeList{idstest.MustParseVolumeID(volumeID)}
-			err = instance.NewClient(nil, "", nil, regionClient, reservedtags.Options{}).ValidateVolumes(
-				t.Context(),
-				&volumes,
-				test.currentVolumes,
-				identityids.MustParseOrganizationID(organizationID),
-				identityids.MustParseProjectID(projectID),
-				idstest.MustParseRegionID(regionID),
-				idstest.MustParseNetworkID(networkID),
-				idstest.MustParseFlavorID(instanceFlavorID),
-			)
-
-			if test.wantError {
-				require.Error(t, err)
-				require.True(t, coreerrors.IsUnprocessableContent(err), "expected 422, got: %v", err)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
+	require.NoError(t, err)
 }
 
 func TestValidateVolumesRejectsDeprovisioningVolume(t *testing.T) {
@@ -998,7 +990,6 @@ func TestValidateVolumesRejectsDeprovisioningVolume(t *testing.T) {
 	err = instance.NewClient(nil, "", nil, regionClient, reservedtags.Options{}).ValidateVolumes(
 		t.Context(),
 		&volumes,
-		nil,
 		identityids.MustParseOrganizationID(organizationID),
 		identityids.MustParseProjectID(projectID),
 		idstest.MustParseRegionID(regionID),
@@ -1028,7 +1019,6 @@ func TestValidateVolumesChecksVolumeClassFlavorAllowlist(t *testing.T) {
 	for _, test := range []struct {
 		name               string
 		volumes            *computeapi.InstanceVolumeList
-		currentVolumes     []computev1.ComputeInstanceVolumeSpec
 		supportedFlavorIDs *[]regionapi.FlavorId
 		advertisedClassID  string
 		wantError          bool
@@ -1036,7 +1026,7 @@ func TestValidateVolumesChecksVolumeClassFlavorAllowlist(t *testing.T) {
 	}{
 		{name: "allowed", volumes: &requested, supportedFlavorIDs: &allowed, advertisedClassID: volumeClassID},
 		{name: "unsupported", volumes: &requested, supportedFlavorIDs: &disallowed, advertisedClassID: volumeClassID, wantError: true, wantErrorContains: "volume class does not support the server flavor"},
-		{name: "omitted skips validation", currentVolumes: []computev1.ComputeInstanceVolumeSpec{{ID: volumeID}}, supportedFlavorIDs: &disallowed, advertisedClassID: volumeClassID},
+		{name: "omitted skips validation", supportedFlavorIDs: &disallowed, advertisedClassID: volumeClassID},
 		{name: "empty allowlist", volumes: &requested, supportedFlavorIDs: &empty, advertisedClassID: volumeClassID, wantError: true, wantErrorContains: "volume class does not support the server flavor"},
 		{name: "omitted allowlist", volumes: &requested, advertisedClassID: volumeClassID, wantError: true, wantErrorContains: "volume class does not support the server flavor"},
 		{name: "class absent from inventory", volumes: &requested, advertisedClassID: "66666666-6666-4666-8666-666666666666", wantError: true, wantErrorContains: volumeClassID},
@@ -1087,7 +1077,6 @@ func TestValidateVolumesChecksVolumeClassFlavorAllowlist(t *testing.T) {
 			err = instance.NewClient(nil, "", nil, regionClient, reservedtags.Options{}).ValidateVolumes(
 				t.Context(),
 				test.volumes,
-				test.currentVolumes,
 				identityids.MustParseOrganizationID(organizationID),
 				identityids.MustParseProjectID(projectID),
 				idstest.MustParseRegionID(regionID),

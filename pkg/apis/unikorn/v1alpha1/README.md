@@ -42,7 +42,7 @@ principal metadata through shared helpers outside this package.
   mirrored as the generic `Active` condition (region's `ActiveConditionReason`,
   including `Queued`/`Building` for baremetal, the `Rebuilding` reimage state,
   and the `Rebooting` in-progress-reboot state), and the backing server's error
-  detail is reconstructed onto
+  and wait detail is reconstructed onto
   `provisioningStatusDetail`. Once provisioning status reaches `provisioned`,
   the Active condition is the live readiness signal: clients should treat
   `Running` (not `provisioned`) as ready-to-use.

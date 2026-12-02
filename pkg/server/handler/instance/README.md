@@ -29,10 +29,15 @@ key retrieval, or snapshotting are requested.
   as described below.
 - Flavor and image must both be visible in the chosen region and must be
   mutually compatible for architecture, disk size, and virtualization mode.
-  Image validation uses Region's organization-scoped `available`, `ready` image view,
-  so `imageId` may reference an image omitted from Compute's curated image
-  catalog (including an image carrying software-version metadata). The Compute
-  image-list endpoint remains curated and does not expose those images.
+  Image validation uses Region's organization-scoped `available` image view in
+  any state, so `imageId` may reference an image omitted from Compute's curated
+  image catalog (including an image carrying software-version metadata). The
+  Compute image-list endpoint remains curated and does not expose those images.
+  A failed image is rejected. An image still uploading (`pending` or `creating`)
+  is accepted: Region waits for it before boot or rebuild and checks its fit
+  against the flavor again once it is ready, because an uploading image reports
+  size 0 and so passes the disk check here. The instance's
+  `provisioningStatusDetail` carries Region's wait message meanwhile.
 - Referenced resources must stay inside the instance's scope, rejected at the API
   edge with HTTP 422 on create, and on update for those an update can change
   (the SSH CA is create-time only, so it is not re-checked on update). Fetching a
@@ -50,18 +55,19 @@ key retrieval, or snapshotting are requested.
   - a referenced SSH CA (which is not network-scoped) must share the instance's
     organization and project.
   - each referenced Volume must be visible through Region, share the instance's
-    organization, project, Region, and network, not be deprovisioning, and not
-    already be attached. Its VolumeClass must define a non-empty
+    organization, project, Region, and network, and not be deprovisioning (HTTP
+    422: it never clears by itself). A Volume attached to another instance is
+    accepted: Region holds the instance until the Volume is free, and the
+    instance's `status.volumes` row carries Region's wait message, which names
+    the Volume but not the other server. Its VolumeClass must define a non-empty
     `supportedFlavorIds` list that contains the instance flavor. An omitted or
     empty list rejects all flavors. If Region does not return the referenced
     VolumeClass, Compute rejects the request instead of skipping the compatibility
     check.
     Network v2 creates one hidden provider Identity per
     network, so same-network also enforces same-Identity for Compute's supported
-    flow. On update, the attachment check permits Volumes already desired by this
-    instance so idempotent updates remain valid. Missing and inaccessible Volumes
-    both return HTTP 404. Region revalidates the provider Identity and claim state
-    when the backing Server is updated.
+    flow. Missing and inaccessible Volumes both return HTTP 404. Region
+    revalidates the provider Identity and owns the Volume claims.
 - `spec.volumes` is the complete desired set of existing Region Volumes. On
   update, omission preserves the current set, an empty list detaches all, and a
   non-empty list replaces it. If an update omits `spec.volumes` but changes the

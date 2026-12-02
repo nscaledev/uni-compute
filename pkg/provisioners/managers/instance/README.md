@@ -32,8 +32,10 @@ where that contract is translated into the hidden execution primitive.
   generic `Active` condition (reusing region's `ActiveConditionReason` vocabulary —
   `Queued`/`Building` for baremetal, plus the `Rebuilding` reimage and
   `Rebooting` in-progress-reboot states),
-  replacing region's retired `Status.Phase`. The backing server's error detail
-  is reconstructed onto the instance's `provisioningStatusDetail`, and lifecycle
+  replacing region's retired `Status.Phase`. The backing server's error and wait
+  detail (for example an image still uploading, or a Volume held by another
+  server) is reconstructed onto the instance's `provisioningStatusDetail`
+  unchanged, and lifecycle
   transitions are logged to the structured stream at parity with provisioning.
 - Deprovision is two-stage:
   delete the backing server first, then release the identity allocation record

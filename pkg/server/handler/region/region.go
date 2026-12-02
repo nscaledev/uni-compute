@@ -110,19 +110,11 @@ func (c *Client) Images(ctx context.Context, organizationID identityids.Organiza
 	return filtered, nil
 }
 
-// AvailableImages returns every ready image Region reports as available to the organization.
+// AvailableImages returns every image Region reports as available to the organization,
+// in any state: an instance may reference an image that is still uploading.
 // Unlike Images, it does not apply a software-version filter.
 func (c *Client) AvailableImages(ctx context.Context, organizationID identityids.OrganizationID, regionID regionids.RegionID) ([]regionapi.Image, error) {
-	images, err := c.listImages(ctx, organizationID, regionID)
-	if err != nil {
-		return nil, err
-	}
-
-	filtered := slices.DeleteFunc(images, func(image regionapi.Image) bool {
-		return image.Status.State != regionapi.ImageStateReady
-	})
-
-	return filtered, nil
+	return c.listImages(ctx, organizationID, regionID)
 }
 
 func GetNetwork(ctx context.Context, client regionapi.ClientWithResponsesInterface, networkID regionids.NetworkID) (*regionapi.NetworkV2Read, error) {
