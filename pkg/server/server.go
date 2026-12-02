@@ -115,11 +115,6 @@ func (s *Server) SetupTelemetry(ctx context.Context) error {
 	return s.CoreOptions.SetupMetrics(constants.Service)
 }
 
-// ServeMetrics serves metrics on :8080 until the context is done.
-func (s *Server) ServeMetrics(ctx context.Context) error {
-	return s.CoreOptions.ServeMetrics(ctx, ":8080")
-}
-
 func (s *Server) GetServer(client client.Client) (*http.Server, error) {
 	if err := s.HandlerOptions.ReservedTags.Validate(); err != nil {
 		return nil, err
