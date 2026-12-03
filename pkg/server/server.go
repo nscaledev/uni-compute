@@ -25,6 +25,7 @@ import (
 
 	chi "github.com/go-chi/chi/v5"
 	"github.com/spf13/pflag"
+	"go.opentelemetry.io/otel"
 
 	"github.com/unikorn-cloud/compute/pkg/constants"
 	"github.com/unikorn-cloud/compute/pkg/openapi"
@@ -34,6 +35,7 @@ import (
 	"github.com/unikorn-cloud/core/pkg/options"
 	"github.com/unikorn-cloud/core/pkg/server/middleware/cors"
 	"github.com/unikorn-cloud/core/pkg/server/middleware/logging"
+	"github.com/unikorn-cloud/core/pkg/server/middleware/metrics"
 	"github.com/unikorn-cloud/core/pkg/server/middleware/opentelemetry"
 	"github.com/unikorn-cloud/core/pkg/server/middleware/routeresolver"
 	identityclient "github.com/unikorn-cloud/identity/pkg/client"
@@ -103,14 +105,14 @@ func (s *Server) SetupLogging() {
 	s.CoreOptions.SetupLogging()
 }
 
-// SetupOpenTelemetry adds a span processor that will print root spans to the
-// logs by default, and optionally ship the spans to an OTLP listener.
-// TODO: move config into an otel specific options struct.
-func (s *Server) SetupOpenTelemetry(ctx context.Context) error {
-	// shortcut: core v1.22 deprecates this for SetupTracing and SetupMetrics,
-	// which scrape metrics instead of pushing them; migrate with the reserved
-	// tag metrics follow-up.
-	return s.CoreOptions.SetupOpenTelemetry(ctx) //nolint:staticcheck
+// SetupTelemetry sets up tracing, and metrics to be scraped. Call it before
+// GetServer, which creates metric instruments.
+func (s *Server) SetupTelemetry(ctx context.Context) error {
+	if err := s.CoreOptions.SetupTracing(ctx, constants.Service); err != nil {
+		return err
+	}
+
+	return s.CoreOptions.SetupMetrics(constants.Service)
 }
 
 func (s *Server) GetServer(client client.Client) (*http.Server, error) {
@@ -152,15 +154,23 @@ func (s *Server) GetServer(client client.Client) (*http.Server, error) {
 	//   establishes a trace ID that is used to correlate logs with user issues.
 	// * Logging ensures at least all errors are captured by logging telemetry and we
 	//   can trigger alerts based on them.
+	// * Metrics records every request, including those the route resolver rejects.
 	// * Route resolver provides routing and OpenAPI information to child middlewares.
 	// * CORS emulates OPTIONS endpoints based on OpenAPI (requires route resolver).
 	opentelemetry := opentelemetry.New(constants.Application, constants.Version)
 	logging := logging.New()
+
+	metrics, err := metrics.New(otel.Meter(constants.Application))
+	if err != nil {
+		return nil, err
+	}
+
 	routeresolver := routeresolver.New(schema)
 	cors := cors.New(&s.CORSOptions)
 
 	router.Use(opentelemetry.Middleware)
 	router.Use(logging.Middleware)
+	router.Use(metrics.Middleware)
 	router.Use(routeresolver.Middleware)
 	router.Use(cors.Middleware)
 	router.NotFound(http.HandlerFunc(handler.NotFound))
