@@ -41,9 +41,10 @@ handler that depends on both identity and region clients.
 - Metrics are served for scraping at `/metrics` on `:8080`, labelled
   `service="unikorn-compute"`. The server runs under core's `RunWithMetrics`
   (`cmd/unikorn-compute-server`): if metrics cannot be served the process
-  exits; on SIGTERM it drains requests for up to 10s, then keeps serving
-  metrics for up to 35s until a final scrape, so the chart's termination grace
-  period must exceed 45s.
+  exits. The chart's 5s preStop sleep keeps it serving while the pod leaves
+  the Service's endpoints; on SIGTERM it drains requests for up to 10s, then
+  keeps serving metrics for up to 35s until a final scrape, so the chart's
+  termination grace period must exceed 50s.
 - The client's informer cache hangs off the root context and stops only after
   the drain, so requests in flight still read an up-to-date cache.
 

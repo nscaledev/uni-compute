@@ -34,8 +34,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// shutdownTimeout bounds the drain of requests in flight. With core's 35s
-// final scrape after it, the chart's termination grace period must exceed 45s.
+// shutdownTimeout bounds the drain of requests in flight. The chart's
+// termination grace period must exceed it plus the preStop sleep before it
+// and core's 35s final scrape after it.
 const shutdownTimeout = 10 * time.Second
 
 // start is the entry point to server.
