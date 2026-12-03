@@ -19,12 +19,15 @@ package instance
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/unikorn-cloud/compute/pkg/constants"
+	unikornv1core "github.com/unikorn-cloud/core/pkg/apis/unikorn/v1alpha1"
 	coreclient "github.com/unikorn-cloud/core/pkg/client"
 	coreconstants "github.com/unikorn-cloud/core/pkg/constants"
 	coreapi "github.com/unikorn-cloud/core/pkg/openapi"
+	"github.com/unikorn-cloud/core/pkg/provisioners"
 	servererrors "github.com/unikorn-cloud/core/pkg/server/errors"
 	regionclient "github.com/unikorn-cloud/region/pkg/client"
 	regionconstants "github.com/unikorn-cloud/region/pkg/constants"
@@ -96,7 +99,7 @@ func (p *Provisioner) createServer(ctx context.Context, client regionapi.ClientW
 	}
 
 	if resp.StatusCode() != http.StatusCreated {
-		return nil, servererrors.PropagateError(resp.HTTPResponse, resp)
+		return nil, serverRequestError(resp.HTTPResponse, resp, resp.JSON422)
 	}
 
 	return resp.JSON201, nil
@@ -110,7 +113,7 @@ func (p *Provisioner) updateServer(ctx context.Context, client regionapi.ClientW
 	}
 
 	if resp.StatusCode() != http.StatusAccepted {
-		return nil, servererrors.PropagateError(resp.HTTPResponse, resp)
+		return nil, serverRequestError(resp.HTTPResponse, resp, resp.JSON422)
 	}
 
 	return resp.JSON202, nil
@@ -134,4 +137,32 @@ func (p *Provisioner) deleteServer(ctx context.Context, client regionapi.ClientW
 
 	// TODO: add to the status in a deprovisioning state.
 	return nil
+}
+
+// maxRejectionMessage caps region's reason on the user-visible condition.
+const maxRejectionMessage = 1024
+
+// serverRequestError is the outcome of region refusing a server create or
+// update.  A 422 means the request must change (region waits on anything that
+// clears by itself), so it waits for a spec change with region's reason on the
+// condition.  Every other status keeps the 10s retry: region's 400 also covers
+// platform faults.  See the README's "Region rejections" section.
+func serverRequestError(httpResponse *http.Response, response any, unprocessable *coreapi.UnprocessableContentResponse) error {
+	err := servererrors.PropagateError(httpResponse, response)
+
+	if httpResponse.StatusCode != http.StatusUnprocessableEntity {
+		return err
+	}
+
+	message := "the region service rejected the server request"
+
+	if unprocessable != nil && unprocessable.ErrorDescription != "" {
+		message = unprocessable.ErrorDescription
+
+		if runes := []rune(message); len(runes) > maxRejectionMessage {
+			message = string(runes[:maxRejectionMessage])
+		}
+	}
+
+	return fmt.Errorf("%w: %w", provisioners.UserActionRequired(unikornv1core.ConditionReasonErrored, message), err)
 }
