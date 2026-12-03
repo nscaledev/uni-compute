@@ -21,6 +21,18 @@ key retrieval, or snapshotting are requested.
 
 - `Instance` create is a saga-backed multi-object workflow:
   quota allocation is charged first, then the `ComputeInstance` CRD is created.
+- `Instance` update sets the allocation, then patches the `ComputeInstance`,
+  reverting the allocation if the patch fails. Identity stores whatever
+  allocation it is sent, so each update first takes a lock on the instance (the
+  `compute.unikorn-cloud.org/update-lock` annotation, holding an expiry time)
+  by an optimistic patch. A second update while the lock is held gets a 409.
+  The successful patch drops the lock, and a lock left by a crashed server
+  expires after 30 seconds. The update's calls end 10 seconds before expiry,
+  and reverting the allocation has until 5 seconds before. A failed update
+  removes its lock, unless its request ended or its calls were cut off: such a
+  call may still land, so the lock is left to expire. This holds across server
+  replicas, as the lock lives on the instance. It is timing-based: Identity
+  cannot reject a cut-off allocation write that lands after the lock expires.
 - The selected network is the main scoping root for creation. Compute injects
   org/project into the principal and reads the network from region under
   impersonated access. Region authorizes that read against the caller's whole
