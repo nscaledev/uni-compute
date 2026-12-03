@@ -2,6 +2,21 @@ apiVersion: v1
 entries:
   unikorn-compute:
   - apiVersion: v2
+    appVersion: 1.21.0
+    created: "2026-12-03T15:49:54.183108381Z"
+    dependencies:
+    - name: unikorn-common
+      repository: https://nscaledev.github.io/uni-helm-common
+      version: 0.1.21
+    description: A Helm chart for deploying Unikorn compute Service
+    digest: 281df225399faa14291efcb2803c6a533528eb68c7fc23b57c3aa8249ca5a587
+    icon: https://raw.githubusercontent.com/unikorn-cloud/assets/main/images/logos/dark-on-light/icon.png
+    name: unikorn-compute
+    type: application
+    urls:
+    - https://github.com/nscaledev/uni-compute/releases/download/v1.21.0/unikorn-compute-1.21.0.tgz
+    version: 1.21.0
+  - apiVersion: v2
     appVersion: 1.20.0
     created: "2026-11-27T16:01:07.610719315Z"
     dependencies:
@@ -1621,4 +1636,4 @@ entries:
     urls:
     - https://github.com/unikorn-cloud/compute/releases/download/v0.1.0-rc1/unikorn-compute-v0.1.0-rc1.tgz
     version: v0.1.0-rc1
-generated: "2026-11-27T16:01:07.611102308Z"
+generated: "2026-12-03T15:49:54.18346097Z"
