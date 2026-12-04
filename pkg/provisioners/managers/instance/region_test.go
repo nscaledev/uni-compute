@@ -28,10 +28,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	unikornv1 "github.com/unikorn-cloud/compute/pkg/apis/unikorn/v1alpha1"
 	unikornv1core "github.com/unikorn-cloud/core/pkg/apis/unikorn/v1alpha1"
 	coreapi "github.com/unikorn-cloud/core/pkg/openapi"
 	"github.com/unikorn-cloud/core/pkg/provisioners"
 	coreerrors "github.com/unikorn-cloud/core/pkg/server/errors"
+	regionv1 "github.com/unikorn-cloud/region/pkg/apis/unikorn/v1alpha1"
 	regionapi "github.com/unikorn-cloud/region/pkg/openapi"
 )
 
@@ -180,4 +182,87 @@ func TestServerRequestRejectionWithoutJSONBody(t *testing.T) {
 		require.ErrorAs(t, err, &perr)
 		assert.Equal(t, "the region service rejected the server request", perr.Message())
 	}
+}
+
+// TestServerRequestWithoutResponseBodyRetries verifies that a success status
+// without region's JSON body fails the pass, so the controller retries, rather
+// than handing back a nil server.
+func TestServerRequestWithoutResponseBodyRetries(t *testing.T) {
+	t.Parallel()
+
+	for _, update := range []bool{false, true} {
+		status := map[bool]int{false: http.StatusCreated, true: http.StatusAccepted}[update]
+
+		region := newRegionClient(t, func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: status,
+				Body:       io.NopCloser(strings.NewReader("ok")),
+				Header:     http.Header{"Content-Type": []string{"text/plain"}},
+				Request:    r,
+			}, nil
+		})
+
+		err := sendServerRequest(t, region, update)
+
+		require.Error(t, err)
+		require.NotErrorIs(t, err, provisioners.ErrUserActionRequired)
+		require.NotErrorIs(t, err, provisioners.ErrYield)
+	}
+}
+
+// TestProvisionKeepsServerStateWhileUpdateIsRejected verifies that while region
+// rejects an update, the instance still mirrors the existing server's health
+// and power state.
+func TestProvisionKeepsServerStateWhileUpdateIsRejected(t *testing.T) {
+	t.Parallel()
+
+	provisioner := newProvisionerForTest(nil)
+	instanceObject, ok := provisioner.Object().(*unikornv1.ComputeInstance)
+	require.True(t, ok)
+
+	request, err := provisioner.GenerateServerUpdateRequest()
+	require.NoError(t, err)
+
+	stopped := regionapi.InstanceLifecyclePhaseStopped
+	current := regionapi.ServerV2Read{
+		Metadata: coreapi.ProjectScopedResourceReadMetadata{
+			Id:           testServerID,
+			Name:         request.Metadata.Name,
+			HealthStatus: coreapi.ResourceHealthStatusDegraded,
+		},
+		Spec:   request.Spec,
+		Status: regionapi.ServerV2Status{PowerState: &stopped},
+	}
+	current.Spec.Volumes = volumeList(testVolumeID)
+
+	list, err := json.Marshal(regionapi.ServersV2Read{current})
+	require.NoError(t, err)
+
+	rejection, err := json.Marshal(coreapi.Error{Error: coreapi.UnprocessableContent, ErrorDescription: "volume is not usable"})
+	require.NoError(t, err)
+
+	region := newRegionClient(t, func(r *http.Request) (*http.Response, error) {
+		status, body := http.StatusOK, list
+		if r.Method == http.MethodPut {
+			status, body = http.StatusUnprocessableEntity, rejection
+		}
+
+		return &http.Response{
+			StatusCode: status,
+			Body:       io.NopCloser(bytes.NewReader(body)),
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Request:    r,
+		}, nil
+	})
+
+	err = provisioner.ProvisionServer(t.Context(), region)
+	require.ErrorIs(t, err, provisioners.ErrUserActionRequired)
+
+	active, err := unikornv1.GetActiveCondition(instanceObject)
+	require.NoError(t, err)
+	assert.Equal(t, regionv1.ActiveConditionReasonStopped, active.Reason)
+
+	healthy, err := unikornv1core.GetHealthyCondition(instanceObject)
+	require.NoError(t, err)
+	assert.Equal(t, unikornv1core.ConditionReasonDegraded, healthy.Reason)
 }

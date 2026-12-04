@@ -61,8 +61,11 @@ status:
   itself, such as an image still uploading or a Volume held by another server.
   The instance's condition shows region's reason (`Errored`, capped at 1024
   characters; a fixed message if region gave none), and the controller stops
-  calling region. It wakes on a spec change, or on a change to the region
-  Server it watches. Region's full error stays wrapped for the log.
+  polling. It wakes on a spec change, or on any change to the region Server it
+  watches, region's own status writes (health, power state) included; each
+  wake sends the rejected update again. While an update is rejected, the
+  instance still mirrors the existing server's health and power state. Region's
+  full error stays wrapped for the log.
 - **Everything else** (400, 401, 403, 404, 409, 5xx, a transport error): the
   condition keeps the generic message and the controller retries every 10s.
   Region's 400 also covers platform faults the user can't fix, such as
@@ -82,8 +85,12 @@ Consequences:
 - Region's reason is written for region's own API, so it can name region
   fields and IDs the user never sent to compute. It is shown as region gives
   it.
-- A 422 with no JSON body (from something in front of region) also stops the
-  instance, with the fixed message.
+- A 422 whose Content-Type is not JSON (from something in front of region)
+  also stops the instance, with the fixed message. A 422 that claims JSON but
+  does not parse fails the pass instead, and the controller retries it every
+  10s.
+- A 201 or 202 without region's JSON body fails the pass, and the controller
+  retries it every 10s.
 
 ## Destructive Update Semantics
 
