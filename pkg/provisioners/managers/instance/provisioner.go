@@ -545,16 +545,40 @@ func (p *Provisioner) Provision(ctx context.Context) error {
 		return err
 	}
 
-	server, err := p.getServer(ctx, region)
+	return p.provisionServer(ctx, region)
+}
+
+// provisionServer creates or updates the backing server and mirrors its state
+// onto the instance.
+func (p *Provisioner) provisionServer(ctx context.Context, region regionapi.ClientWithResponsesInterface) error {
+	current, err := p.getServer(ctx, region)
 	if err != nil {
 		return err
 	}
 
-	server, err = p.createOrUpdateServer(ctx, region, server)
+	server, err := p.createOrUpdateServer(ctx, region, current)
 	if err != nil {
+		// A failed update leaves the existing server running, so keep its
+		// health and power state current while the instance waits.
+		if current != nil {
+			p.observeServer(ctx, current)
+		}
+
 		return err
 	}
 
+	p.observeServer(ctx, server)
+
+	if server.Metadata.ProvisioningStatus != coreapi.ResourceProvisioningStatusProvisioned {
+		return serverProvisioningError(server)
+	}
+
+	return nil
+}
+
+// observeServer mirrors the backing server's health, power state and status
+// onto the instance.
+func (p *Provisioner) observeServer(ctx context.Context, server *regionapi.ServerV2Response) {
 	previousHealthReason := healthConditionReason(&p.instance)
 	healthStatus, healthReason, healthMessage := convertHealthStatusCondition(server.Metadata.HealthStatus)
 	p.instance.SetHealthCondition(healthStatus, healthReason, healthMessage)
@@ -564,12 +588,6 @@ func (p *Provisioner) Provision(ctx context.Context) error {
 	previousActiveReason := instanceActiveReason(&p.instance)
 	p.updateInstanceStatus(server)
 	p.logLifecycleTransition(ctx, previousActiveReason)
-
-	if server.Metadata.ProvisioningStatus != coreapi.ResourceProvisioningStatusProvisioned {
-		return serverProvisioningError(server)
-	}
-
-	return nil
 }
 
 // serverProvisioningError reconstructs a typed provisioning error from the backing

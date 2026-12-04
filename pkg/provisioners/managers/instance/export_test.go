@@ -62,3 +62,7 @@ func ActiveConditionReason(in *regionapi.InstanceLifecyclePhase) (regionv1.Activ
 func ServerProvisioningError(server *regionapi.ServerV2Response) error {
 	return serverProvisioningError(server)
 }
+
+func (p *Provisioner) ProvisionServer(ctx context.Context, region regionapi.ClientWithResponsesInterface) error {
+	return p.provisionServer(ctx, region)
+}
