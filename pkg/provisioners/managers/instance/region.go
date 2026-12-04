@@ -19,6 +19,7 @@ package instance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -102,6 +103,10 @@ func (p *Provisioner) createServer(ctx context.Context, client regionapi.ClientW
 		return nil, serverRequestError(resp.HTTPResponse, resp, resp.JSON422)
 	}
 
+	if resp.JSON201 == nil {
+		return nil, fmt.Errorf("%w: server create response has no JSON body", errRegionResponse)
+	}
+
 	return resp.JSON201, nil
 }
 
@@ -114,6 +119,10 @@ func (p *Provisioner) updateServer(ctx context.Context, client regionapi.ClientW
 
 	if resp.StatusCode() != http.StatusAccepted {
 		return nil, serverRequestError(resp.HTTPResponse, resp, resp.JSON422)
+	}
+
+	if resp.JSON202 == nil {
+		return nil, fmt.Errorf("%w: server update response has no JSON body", errRegionResponse)
 	}
 
 	return resp.JSON202, nil
@@ -138,6 +147,9 @@ func (p *Provisioner) deleteServer(ctx context.Context, client regionapi.ClientW
 	// TODO: add to the status in a deprovisioning state.
 	return nil
 }
+
+// errRegionResponse is a region answer compute cannot read.
+var errRegionResponse = errors.New("unreadable region response")
 
 // maxRejectionMessage caps region's reason on the user-visible condition.
 const maxRejectionMessage = 1024
