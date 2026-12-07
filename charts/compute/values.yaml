@@ -16,6 +16,9 @@ imagePullSecret: ~
 
 # Instance controller specific configuration.
 instanceController:
+  # Number of replicas. One is active at a time, holding a leader election
+  # Lease; the rest stand by to take over.
+  replicas: 1
   # Allows override of the global default image.
   image:
   # Allows resource limits to be set.
@@ -26,6 +29,9 @@ instanceController:
 
 # Network event consumer.
 networkConsumer:
+  # Number of replicas. One is active at a time, holding a leader election
+  # Lease; the rest stand by to take over.
+  replicas: 1
   # Allow override of the controller image.
   image: ~
   # Allows resource limits to be set.
@@ -36,6 +42,9 @@ networkConsumer:
 
 # Monitor specific configuration.
 monitor:
+  # Number of replicas. Every replica runs every check, without leader
+  # election, so any check added must be safe to run concurrently.
+  replicas: 1
   # Allows override of the global default image.
   image:
   # Allows resource limits to be set.
@@ -46,6 +55,11 @@ monitor:
 
 # REST server specific configuration.
 server:
+  # Number of replicas. Concurrent updates to one instance can undo each
+  # other's quota allocations, whether they reach one replica or several,
+  # so one replica does not prevent it. Keep at one until those updates
+  # are serialized.
+  replicas: 1
   # An array of extra flags to append to the server configuration.
   extraFlags: ~
   # Reserves tag prefixes for callers holding an Identity RBAC permission, as
