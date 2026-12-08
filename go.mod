@@ -13,9 +13,10 @@ require (
 	github.com/pact-foundation/pact-go/v2 v2.4.2
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
-	github.com/unikorn-cloud/core v1.23.0
+	github.com/unikorn-cloud/core v1.24.0
 	github.com/unikorn-cloud/identity v1.27.0
 	github.com/unikorn-cloud/region v1.27.0
+	go.opentelemetry.io/otel v1.47.0
 	go.uber.org/mock v0.5.2
 	golang.org/x/crypto v0.58.0
 	golang.org/x/mod v0.41.0
@@ -117,7 +118,6 @@ require (
 	github.com/yaronf/httpsign v0.5.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/bridges/prometheus v0.68.0 // indirect
-	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.43.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.45.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.45.0 // indirect
