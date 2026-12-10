@@ -28,6 +28,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -1183,15 +1184,18 @@ type updateSaga struct {
 	updated       *computev1.ComputeInstance
 	currentFlavor *regionapi.Flavor
 	flavor        *regionapi.Flavor
+	// revertBy ends the allocation revert before the update lock expires.
+	revertBy time.Time
 }
 
-func newUpdateSaga(client *Client, current, updated *computev1.ComputeInstance, currentFlavor, flavor *regionapi.Flavor) *updateSaga {
+func newUpdateSaga(client *Client, current, updated *computev1.ComputeInstance, currentFlavor, flavor *regionapi.Flavor, revertBy time.Time) *updateSaga {
 	return &updateSaga{
 		client:        client,
 		current:       current,
 		updated:       updated,
 		currentFlavor: currentFlavor,
 		flavor:        flavor,
+		revertBy:      revertBy,
 	}
 }
 
@@ -1202,6 +1206,10 @@ func (s *updateSaga) updateAllocation(ctx context.Context) error {
 }
 
 func (s *updateSaga) revertAllocation(ctx context.Context) error {
+	// The saga's context has often ended, which may be why it failed.
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), s.revertBy)
+	defer cancel()
+
 	required := s.client.generateAllocation(s.currentFlavor, s.current.PublicIPEnabled())
 
 	return identityclient.NewAllocations(s.client.client, s.client.identity).Update(ctx, s.current, required)
@@ -1317,11 +1325,32 @@ func (c *Client) Update(ctx context.Context, instanceID computeids.InstanceID, r
 	// current and updated resources, and that can transparently do the preservation.
 	required.Annotations[coreconstants.AllocationAnnotation] = current.Annotations[coreconstants.AllocationAnnotation]
 
-	updated := updatedInstance(current, required, request)
+	return c.updateLocked(ctx, current, required, request, currentFlavor, flavor)
+}
 
-	s := newUpdateSaga(c, current, updated, currentFlavor, flavor)
+// updateLocked runs the update saga while holding the instance's update lock.
+func (c *Client) updateLocked(ctx context.Context, current, required *computev1.ComputeInstance, request *computeapi.InstanceUpdate, currentFlavor, flavor *regionapi.Flavor) (*computeapi.InstanceRead, error) {
+	locked, callsEnd, err := c.lockForUpdate(ctx, current)
+	if err != nil {
+		return nil, err
+	}
 
-	if err := saga.Run(ctx, s); err != nil {
+	lockedContext, cancel := context.WithDeadline(ctx, callsEnd.Add(-updateRevertTime))
+	defer cancel()
+
+	// The update's annotations omit the lock, so a successful patch releases it.
+	updated := updatedInstance(locked, required, request)
+
+	s := newUpdateSaga(c, locked, updated, currentFlavor, flavor, callsEnd)
+
+	if err := saga.Run(lockedContext, s); err != nil {
+		// A call cut off by the deadline or a cancelled request may still
+		// land, so the lock is left to expire rather than let another update
+		// start meanwhile.
+		if lockedContext.Err() == nil {
+			c.unlock(ctx, locked)
+		}
+
 		return nil, err
 	}
 
