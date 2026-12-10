@@ -1,0 +1,18 @@
+{
+  "component": "compute",
+  "version": "1.22.0",
+  "correlation_id": "48541003717-1",
+  "source_run": "https://github.com/nscaledev/k8s-cluster-nks/actions/runs/48541003717",
+  "run_url": "https://github.com/nscaledev/uni-compute/actions/runs/48541074601",
+  "suite_result": "success",
+  "summary": {
+    "component": "uni-compute",
+    "environment": "uat",
+    "expected_version": "1.22.0",
+    "tested_version": "v1.22.0",
+    "ref": "v1.22.0",
+    "gate_result": "passed",
+    "run_url": "https://github.com/nscaledev/uni-compute/actions/runs/48541074601",
+    "timestamp": "2026-12-10T12:10:05Z"
+  }
+}
