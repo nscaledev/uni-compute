@@ -22,6 +22,11 @@ handler that depends on both identity and region clients.
 ## Invariants And Guard Rails
 
 - Middleware ordering is treated as an application-level invariant.
+- One route resolver instance is handed to both tracing and route resolution,
+  so each request is resolved once. Building a second resolver inline would
+  silently resolve every request twice. For what tracing does with the
+  resolver, see core's
+  [middleware README](https://github.com/unikorn-cloud/core/blob/main/pkg/server/middleware/README.md).
 - Identity-backed authorization and OpenAPI validation are applied centrally,
   not route-by-route.
 - The server always constructs both identity and region API clients before the

@@ -152,12 +152,15 @@ func (s *Server) GetServer(client client.Client) (*http.Server, error) {
 	// Ordering is important:
 	// * OpenTelemetry middleware optionally transmits spans over OTLP, but also
 	//   establishes a trace ID that is used to correlate logs with user issues.
+	//   It needs the route resolver, so that is built first.
 	// * Logging ensures at least all errors are captured by logging telemetry and we
 	//   can trigger alerts based on them.
 	// * Metrics records every request, including those the route resolver rejects.
 	// * Route resolver provides routing and OpenAPI information to child middlewares.
 	// * CORS emulates OPTIONS endpoints based on OpenAPI (requires route resolver).
-	opentelemetry := opentelemetry.New(constants.Application, constants.Version)
+	routeresolver := routeresolver.New(schema)
+
+	opentelemetry := opentelemetry.New(constants.Application, constants.Version, routeresolver)
 	logging := logging.New()
 
 	metrics, err := metrics.New(otel.Meter(constants.Application))
@@ -165,7 +168,6 @@ func (s *Server) GetServer(client client.Client) (*http.Server, error) {
 		return nil, err
 	}
 
-	routeresolver := routeresolver.New(schema)
 	cors := cors.New(&s.CORSOptions)
 
 	router.Use(opentelemetry.Middleware)
