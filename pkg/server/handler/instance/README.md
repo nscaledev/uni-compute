@@ -109,12 +109,13 @@ key retrieval, or snapshotting are requested.
   and then add the reserved instance provenance tag themselves.
 - Create and update apply operator-configured reserved tag prefixes
   (`--reserved-tag-prefixes`, core's `reservedtags`): a create carrying a tag
-  under a prefix the caller does not own is refused with 403, and an update
-  keeps the stored tags under such a prefix and ignores the request for it.
-  Ownership is holding the prefix's permission (`create` or `update`) in the
-  instance's project, checked with `PermitsProjectScopeID` so it records
-  nothing. The update merges with the tags of the version it writes.
-  Snapshot applies the create rule to the tags it gives the new image.
+  under a prefix the caller does not own is refused with 403, and so is an
+  update that omits or changes a tag under such a prefix; the request must
+  carry those tags as stored. Ownership is holding the prefix's permission
+  (`create` or `update`) in the instance's project, checked with
+  `PermitsProjectScopeID` so it records nothing. The update checks against the
+  tags of the version it writes. Snapshot applies the create rule to the tags
+  it gives the new image.
 
 ## Authorization
 
