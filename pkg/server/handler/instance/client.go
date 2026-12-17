@@ -726,7 +726,9 @@ func (c *Client) validateUpdateRequest(ctx context.Context, request *computeapi.
 		return err
 	}
 
-	return nil
+	// Checked against the tags of the version being written, which the update
+	// saga writes under an optimistic lock.
+	return c.reservedTags.OnUpdate(ctx, current.Spec.Tags, conversion.GenerateTagList(request.Metadata.Tags), holdsReservedTagEndpoint(ctx, identityapi.Update, organizationID, projectID))
 }
 
 func (c *Client) generate(ctx context.Context, in *computeapi.InstanceUpdate, organizationID identityids.OrganizationID, projectID identityids.ProjectID, regionID regionids.RegionID, networkID regionids.NetworkID) (*computev1.ComputeInstance, error) {
@@ -1307,10 +1309,6 @@ func (c *Client) Update(ctx context.Context, instanceID computeids.InstanceID, r
 	if err != nil {
 		return nil, err
 	}
-
-	// Merged with the tags of the version being written, which the update
-	// saga writes under an optimistic lock.
-	required.Spec.Tags = c.reservedTags.OnUpdate(ctx, current.Spec.Tags, required.Spec.Tags, holdsReservedTagEndpoint(ctx, identityapi.Update, organizationID, projectID))
 
 	// Preserve allocation information.
 	// TODO: this is smell code, perhaps we want to rejig the interface to accept both

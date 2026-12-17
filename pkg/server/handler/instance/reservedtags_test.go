@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -234,8 +235,8 @@ func TestCreateReservedTags(t *testing.T) {
 	}
 }
 
-// An update keeps the stored tags under a prefix the caller does not own,
-// whatever the request says, and applies everything else.
+// An update must send the stored tags under a prefix the caller does not own
+// back as stored; omitting or changing one is refused and nothing is written.
 func TestUpdateReservedTags(t *testing.T) {
 	t.Parallel()
 
@@ -245,30 +246,37 @@ func TestUpdateReservedTags(t *testing.T) {
 	}
 
 	tests := []struct {
-		name     string
-		options  reservedtags.Options
-		owned    identityapi.AclOperations
-		tags     string
-		expected unikornv1core.TagList
+		name      string
+		options   reservedtags.Options
+		owned     identityapi.AclOperations
+		tags      string
+		forbidden bool
+		expected  unikornv1core.TagList
 	}{
 		{
-			name:     "non-owner omits",
-			options:  reservedTagOptions(),
-			tags:     `[{"name":"team","value":"y"}]`,
-			expected: unikornv1core.TagList{{Name: "team", Value: "y"}, {Name: reservedTagName, Value: "a"}},
+			name:      "non-owner omits",
+			options:   reservedTagOptions(),
+			tags:      `[{"name":"team","value":"y"}]`,
+			forbidden: true,
 		},
 		{
-			name:     "non-owner changes",
-			options:  reservedTagOptions(),
-			tags:     `[{"name":"` + reservedTagName + `","value":"b"},{"name":"team","value":"y"}]`,
-			expected: unikornv1core.TagList{{Name: "team", Value: "y"}, {Name: reservedTagName, Value: "a"}},
+			name:      "non-owner changes",
+			options:   reservedTagOptions(),
+			tags:      `[{"name":"` + reservedTagName + `","value":"b"},{"name":"team","value":"y"}]`,
+			forbidden: true,
 		},
 		{
-			name:     "create-only holder omits, stored kept",
+			name:      "create-only holder omits",
+			options:   reservedTagOptions(),
+			owned:     identityapi.AclOperations{identityapi.Create},
+			tags:      `[{"name":"team","value":"y"}]`,
+			forbidden: true,
+		},
+		{
+			name:     "non-owner round trip",
 			options:  reservedTagOptions(),
-			owned:    identityapi.AclOperations{identityapi.Create},
-			tags:     `[{"name":"team","value":"y"}]`,
-			expected: unikornv1core.TagList{{Name: "team", Value: "y"}, {Name: reservedTagName, Value: "a"}},
+			tags:     `[{"name":"` + reservedTagName + `","value":"a"},{"name":"team","value":"y"}]`,
+			expected: unikornv1core.TagList{{Name: reservedTagName, Value: "a"}, {Name: "team", Value: "y"}},
 		},
 		{
 			name:     "owner omits",
@@ -316,11 +324,16 @@ func TestUpdateReservedTags(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			identity := identitymock.NewMockClientWithResponsesInterface(ctrl)
-			identity.EXPECT().
-				PutApiV1OrganizationsOrganizationIDProjectsProjectIDAllocationsAllocationIDWithResponse(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(&identityapi.PutApiV1OrganizationsOrganizationIDProjectsProjectIDAllocationsAllocationIDResponse{
-					HTTPResponse: &http.Response{StatusCode: http.StatusOK},
-				}, nil)
+
+			// The refusal sits before the update saga, so a refused update
+			// never reaches the allocation.
+			if !tc.forbidden {
+				identity.EXPECT().
+					PutApiV1OrganizationsOrganizationIDProjectsProjectIDAllocationsAllocationIDWithResponse(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(&identityapi.PutApiV1OrganizationsOrganizationIDProjectsProjectIDAllocationsAllocationIDResponse{
+						HTTPResponse: &http.Response{StatusCode: http.StatusOK},
+					}, nil)
+			}
 
 			c := instance.NewClient(kube, "test", identity, newFlavorAndImageRegionClient(t), tc.options)
 
@@ -330,10 +343,20 @@ func TestUpdateReservedTags(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(body), request))
 
 			_, err := c.Update(reservedTagContext(t, tc.owned), computeids.MustParseInstanceID(reservedTagInstanceID), request)
-			require.NoError(t, err)
 
 			result := &computev1.ComputeInstance{}
 			require.NoError(t, kube.Get(t.Context(), client.ObjectKeyFromObject(current), result))
+
+			if tc.forbidden {
+				require.Error(t, err)
+				assert.True(t, coreerrors.IsForbidden(err), "expected 403, got: %v", err)
+				require.ErrorContains(t, err, reservedTagName)
+				require.Equal(t, stored, result.Spec.Tags)
+
+				return
+			}
+
+			require.NoError(t, err)
 			require.Equal(t, tc.expected, result.Spec.Tags)
 		})
 	}

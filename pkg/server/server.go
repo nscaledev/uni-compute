@@ -157,7 +157,8 @@ func (s *Server) GetServer(client client.Client) (*http.Server, error) {
 	// * Metrics records every request, including those the route resolver rejects.
 	// * Route resolver provides routing and OpenAPI information to child middlewares.
 	// * CORS emulates OPTIONS endpoints based on OpenAPI (requires route resolver).
-	opentelemetry := opentelemetry.New(constants.Application, constants.Version)
+	routeresolver := routeresolver.New(schema)
+	opentelemetry := opentelemetry.New(constants.Application, constants.Version, routeresolver)
 	logging := logging.New()
 
 	metrics, err := metrics.New(otel.Meter(constants.Application))
@@ -165,7 +166,6 @@ func (s *Server) GetServer(client client.Client) (*http.Server, error) {
 		return nil, err
 	}
 
-	routeresolver := routeresolver.New(schema)
 	cors := cors.New(&s.CORSOptions)
 
 	router.Use(opentelemetry.Middleware)
